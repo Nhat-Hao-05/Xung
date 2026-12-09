@@ -104,12 +104,15 @@
       const itemHtml = order.items.length
         ? `<details class="admin-order-detail"><summary>${order.items.length} dòng hàng</summary><ul>${order.items.map(item => `<li>${text(item.name)} × ${Number(item.quantity)} — ${money(item.total)}</li>`).join("")}</ul>${order.note ? `<p>Ghi chú: ${text(order.note)}</p>` : ""}</details>`
         : `<span class="admin-muted">Không có dòng hàng</span>`;
+      const paymentLabel = order.paymentMethod === "online"
+        ? "VNPay Sandbox (thử nghiệm)"
+        : order.paymentMethod || "";
       return `
         <tr data-order-row="${order.id}">
           <td class="admin-cell-stack"><strong>${text(order.number)}</strong><span class="admin-muted">${new Date(order.createdAt).toLocaleString("vi-VN")}</span></td>
           <td class="admin-cell-stack">${text(order.customerName)}<span class="admin-muted">${text(order.customerPhone || order.customerEmail || "")}</span><span class="admin-muted">${text(order.shippingAddress)}</span></td>
           <td>${itemHtml}<span class="admin-muted">${text(itemNames)}</span></td>
-          <td class="admin-price">${money(order.total)}<span class="admin-muted">${text(order.paymentMethod || "")}</span></td>
+          <td class="admin-price">${money(order.total)}<span class="admin-muted">${text(paymentLabel)}</span></td>
           <td><select class="admin-select" data-order-status aria-label="Trạng thái đơn ${text(order.number)}">${orderStatuses.map(value => `<option value="${value}" ${order.status === value ? "selected" : ""}>${statusLabel(value)}</option>`).join("")}</select></td>
           <td><select class="admin-select" data-payment-status aria-label="Thanh toán đơn ${text(order.number)}">${paymentStatuses.map(value => `<option value="${value}" ${order.paymentStatus === value ? "selected" : ""}>${statusLabel(value)}</option>`).join("")}</select></td>
           <td class="admin-actions"><button class="admin-row-button" type="button" data-save-order="${order.id}">Lưu</button></td>
@@ -342,7 +345,7 @@
     try {
       const { user } = await api.get("/api/auth/me");
       if (!user || user.role !== "admin") {
-        window.location.replace(user ? "index.html" : "tai-khoan.html?next=admin.html");
+        window.location.replace(user ? "/" : "/tai-khoan?next=quan-tri");
         return;
       }
       const results = await Promise.all([
@@ -363,8 +366,8 @@
       renderOrders();
       renderUsers();
     } catch (error) {
-      if (error.status === 401) window.location.replace("tai-khoan.html?next=admin.html");
-      else if (error.status === 403) window.location.replace("index.html");
+      if (error.status === 401) window.location.replace("/tai-khoan?next=quan-tri");
+      else if (error.status === 403) window.location.replace("/");
       else showMessage(error.message);
     }
   }

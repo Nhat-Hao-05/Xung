@@ -53,6 +53,7 @@
         ><a href="san-pham.html?category=phone">Điện thoại</a
         ><a href="san-pham.html?category=accessory">Phụ kiện</a
         ><a href="san-pham.html?sort=sale">Khuyến mãi</a
+        ><a href="don-hang.html" data-orders-link>Đơn hàng</a
         ><span class="pledge"
           ><img src="images/icons/shield-check.svg" alt="" />Chính hãng 100% ·
           Bảo hành tận tâm</span
@@ -137,7 +138,11 @@
           <label class="auth-field"><span>Quận / huyện</span><input name="district" maxlength="120"></label>
         </div>
         <label class="auth-field"><span>Tỉnh / thành phố</span><input name="city" autocomplete="address-level1" required maxlength="120"></label>
-        <label class="auth-field"><span>Phương thức thanh toán</span><select name="paymentMethod"><option value="cod">Thanh toán khi nhận hàng</option><option value="bank_transfer">Chuyển khoản</option></select></label>
+        <label class="auth-field"><span>Phương thức thanh toán</span><select name="paymentMethod"><option value="cod">Thanh toán khi nhận hàng</option><option value="online">VNPay Sandbox (thanh toán thử)</option></select></label>
+        <section class="vnpay-sandbox-notice" id="vnpaySandboxNotice" hidden>
+          <strong>Chỉ dùng môi trường kiểm thử</strong>
+          <p>Đơn hàng được tạo trước khi chuyển sang cổng VNPay Sandbox. Chọn phương thức thanh toán được hỗ trợ trên cổng thử nghiệm; giao dịch sandbox không dùng tiền thật.</p>
+        </section>
         <label class="auth-field"><span>Ghi chú</span><textarea name="note" rows="2" maxlength="1000"></textarea></label>
         <p class="checkout-message" id="checkoutMessage" role="status" aria-live="polite"></p>
         <button class="btn btn-primary checkout-submit" type="submit">Đặt hàng</button>
@@ -211,7 +216,7 @@
             theo của bạn.
           </p>
           <p class="hotline">1800 6868 · 8:00–22:00 mỗi ngày</p>
-          <p class="contact">hello@xung.vn · 128 Nguyễn Huệ, TP. HCM</p>
+          <p class="contact">hello@xung.vn · 458/3F Nguyễn Hữu Thọ, Phường Tân Hưng, TP. Hồ Chí Minh</p>
         </div>
         <div class="footer-col">
           <h4>Khám phá XUNG</h4>
@@ -228,6 +233,28 @@
           ><a href="#">Trả góp 0%</a>
         </div>
       </div>
+      <section class="footer-map" aria-labelledby="footer-map-title">
+        <div class="footer-map-heading">
+          <div>
+            <h3 id="footer-map-title">Ghé thăm cửa hàng XUNG</h3>
+            <p>458/3F Nguyễn Hữu Thọ, Phường Tân Hưng, TP. Hồ Chí Minh</p>
+          </div>
+          <a
+            class="footer-map-link"
+            href="https://www.google.com/maps/search/?api=1&amp;query=458%2F3F%20Nguyen%20Huu%20Tho%2C%20Phuong%20Tan%20Hung%2C%20Ho%20Chi%20Minh%20City"
+            target="_blank"
+            rel="noopener noreferrer"
+            >Mở trong Google Maps ↗</a
+          >
+        </div>
+        <iframe
+          title="Bản đồ vị trí cửa hàng XUNG"
+          src="https://www.google.com/maps?q=458%2F3F%20Nguyen%20Huu%20Tho%2C%20Phuong%20Tan%20Hung%2C%20Ho%20Chi%20Minh%20City&amp;output=embed"
+          loading="lazy"
+          referrerpolicy="strict-origin-when-cross-origin"
+          allowfullscreen
+        ></iframe>
+      </section>
       <hr />
       <div class="footer-legal">
         <span>© 2026 XUNG. Công ty TNHH Công nghệ Xung.</span

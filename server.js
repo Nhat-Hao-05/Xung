@@ -1,6 +1,7 @@
 require("dotenv").config();
 
 const path = require("node:path");
+const fs = require("node:fs/promises");
 const crypto = require("node:crypto");
 const express = require("express");
 const session = require("express-session");
@@ -8,11 +9,22 @@ const bcrypt = require("bcryptjs");
 const rateLimit = require("express-rate-limit");
 const helmet = require("helmet");
 const sql = require("mssql/msnodesqlv8");
+const { buildVnpayPaymentUrl, verifyVnpayResponse } = require("./lib/vnpay");
+const {
+  escapeXml,
+  renderProductContent,
+  renderProductSeoHead,
+} = require("./lib/product-seo");
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
 const root = __dirname;
 const isProduction = process.env.NODE_ENV === "production";
+const configuredSiteUrl = new URL(process.env.PUBLIC_SITE_URL || `http://localhost:${port}`);
+if (!["http:", "https:"].includes(configuredSiteUrl.protocol)) {
+  throw new Error("PUBLIC_SITE_URL must use http:// or https://.");
+}
+const publicSiteUrl = configuredSiteUrl.origin;
 const sessionSecret = process.env.SESSION_SECRET || (isProduction ? "" : "xung-local-development-secret-change-me");
 
 if (!sessionSecret) {
@@ -22,6 +34,11 @@ if (!sessionSecret) {
 const sqlServer = process.env.SQL_SERVER || "MSI";
 const sqlDatabase = process.env.SQL_DATABASE || "XUNGStore";
 const sqlDriver = process.env.SQL_DRIVER || "ODBC Driver 17 for SQL Server";
+const vnpayConfig = {
+  tmnCode: process.env.VNPAY_TMN_CODE || "",
+  hashSecret: process.env.VNPAY_HASH_SECRET || "",
+  returnUrl: process.env.VNPAY_RETURN_URL || `http://localhost:${port}/api/payment/vnpay/return`,
+};
 const connectionString = [
   `Driver={${sqlDriver}}`,
   `Server=${sqlServer}`,
@@ -63,6 +80,118 @@ const authLimiter = rateLimit({
 
 function apiError(res, status, message) {
   return res.status(status).json({ error: message });
+}
+
+function createOrderNumber(alphanumeric = false) {
+  const timestamp = Date.now();
+  const suffix = crypto.randomBytes(alphanumeric ? 8 : 3).toString("hex").toUpperCase();
+  return alphanumeric ? `XG${timestamp}${suffix}` : `XG-${timestamp}-${suffix}`;
+}
+
+function getVnpayIpAddress(req) {
+  let ipAddress = req.ip || req.socket.remoteAddress || "127.0.0.1";
+  if (ipAddress.startsWith("::ffff:")) ipAddress = ipAddress.slice(7);
+  if (ipAddress === "::1") return "127.0.0.1";
+  return ipAddress;
+}
+
+function getVnpayParams(query) {
+  return Object.fromEntries(
+    Object.entries(query)
+      .filter(([key, value]) => key.startsWith("vnp_") && typeof value === "string")
+  );
+}
+
+function hasRequiredVnpayResult(params) {
+  return /^[A-Za-z0-9]{1,32}$/.test(params.vnp_TxnRef || "") &&
+    /^\d{1,12}$/.test(params.vnp_Amount || "") &&
+    /^\d{2}$/.test(params.vnp_ResponseCode || "") &&
+    /^\d{2}$/.test(params.vnp_TransactionStatus || "");
+}
+
+async function applyVnpayResult(params) {
+  const transaction = new sql.Transaction(pool);
+  let transactionOpen = false;
+  try {
+    await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
+    transactionOpen = true;
+    const orderResult = await new sql.Request(transaction)
+      .input("OrderNumber", sql.NVarChar(32), params.vnp_TxnRef)
+      .query(`
+        SELECT OrderId, OrderNumber, TotalAmount, OrderStatus, PaymentStatus, PaymentMethod
+        FROM dbo.Orders WITH (UPDLOCK, HOLDLOCK)
+        WHERE OrderNumber = @OrderNumber;
+      `);
+    const order = orderResult.recordset[0];
+    if (!order) {
+      await transaction.rollback();
+      transactionOpen = false;
+      return { code: "01", message: "Order not found", paid: false };
+    }
+
+    const vnpayAmount = Number(params.vnp_Amount);
+    const expectedAmount = Number(order.TotalAmount) * 100;
+    if (!Number.isSafeInteger(vnpayAmount) || vnpayAmount !== expectedAmount) {
+      await transaction.rollback();
+      transactionOpen = false;
+      return { code: "04", message: "Invalid amount", paid: false };
+    }
+    if (order.PaymentStatus === "paid") {
+      await transaction.rollback();
+      transactionOpen = false;
+      return { code: "02", message: "Order already confirmed", paid: true };
+    }
+    if (order.OrderStatus === "cancelled" || order.PaymentStatus === "failed") {
+      await transaction.rollback();
+      transactionOpen = false;
+      return { code: "02", message: "Order already closed", paid: false };
+    }
+    if (order.PaymentMethod !== "online" || order.PaymentStatus !== "pending") {
+      await transaction.rollback();
+      transactionOpen = false;
+      return { code: "02", message: "Order is not awaiting VNPay payment", paid: false };
+    }
+
+    const paid = params.vnp_ResponseCode === "00" && params.vnp_TransactionStatus === "00";
+    if (paid) {
+      await new sql.Request(transaction)
+        .input("OrderId", sql.BigInt, order.OrderId)
+        .query(`
+          UPDATE dbo.Orders
+          SET PaymentStatus = N'paid', UpdatedAt = SYSUTCDATETIME()
+          WHERE OrderId = @OrderId;
+        `);
+    } else {
+      await new sql.Request(transaction)
+        .input("OrderId", sql.BigInt, order.OrderId)
+        .query(`
+          UPDATE p
+          SET StockQuantity = p.StockQuantity + items.Quantity,
+              UpdatedAt = SYSUTCDATETIME()
+          FROM dbo.Products AS p
+          INNER JOIN (
+            SELECT ProductId, SUM(Quantity) AS Quantity
+            FROM dbo.OrderItems
+            WHERE OrderId = @OrderId AND ProductId IS NOT NULL
+            GROUP BY ProductId
+          ) AS items ON items.ProductId = p.ProductId;
+        `);
+      await new sql.Request(transaction)
+        .input("OrderId", sql.BigInt, order.OrderId)
+        .query(`
+          UPDATE dbo.Orders
+          SET OrderStatus = N'cancelled', PaymentStatus = N'failed',
+              UpdatedAt = SYSUTCDATETIME()
+          WHERE OrderId = @OrderId;
+        `);
+    }
+    await transaction.commit();
+    transactionOpen = false;
+    return { code: "00", message: "Confirm Success", paid };
+  } catch (error) {
+    if (transactionOpen) await transaction.rollback().catch(() => {});
+    throw error;
+  }
 }
 
 function requireAuth(req, res, next) {
@@ -264,6 +393,153 @@ app.get("/api/products/:slug", async (req, res, next) => {
     if (!result.recordset.length) return apiError(res, 404, "Không tìm thấy sản phẩm.");
     res.json(toProduct(result.recordset[0]));
   } catch (error) { next(error); }
+});
+
+app.get("/san-pham/:slug", async (req, res, next) => {
+  try {
+    const result = await pool.request()
+      .input("Slug", sql.NVarChar(100), req.params.slug)
+      .query(`${productSelect} WHERE p.Slug = @Slug AND p.IsActive = 1 AND c.IsActive = 1;`);
+    if (!result.recordset.length) return res.status(404).type("text/plain").send("Không tìm thấy sản phẩm.");
+
+    const product = toProduct(result.recordset[0]);
+    const template = await fs.readFile(path.join(root, "chi-tiet.html"), "utf8");
+    const page = template
+      .replace(
+        /<!-- PRODUCT_SEO_HEAD_START -->[\s\S]*?<!-- PRODUCT_SEO_HEAD_END -->/,
+        renderProductSeoHead(product, publicSiteUrl)
+      )
+      .replace("<!-- PRODUCT_SEO_CONTENT -->", renderProductContent(product));
+    res.type("html").send(page);
+  } catch (error) { next(error); }
+});
+
+app.get("/chi-tiet.html", (req, res) => {
+  const slug = typeof req.query.id === "string" ? req.query.id.trim().toLowerCase() : "";
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) return res.redirect(302, "/san-pham");
+  res.redirect(301, `/san-pham/${encodeURIComponent(slug)}`);
+});
+
+const catalogPages = {
+  "/san-pham": {
+    title: "Laptop, điện thoại và phụ kiện | XUNG",
+    description: "Khám phá laptop, điện thoại và phụ kiện công nghệ tại XUNG. Xem thông số, giá bán và tình trạng sản phẩm.",
+  },
+  "/laptop": {
+    title: "Laptop gaming và laptop mỏng nhẹ | XUNG",
+    description: "Khám phá laptop XUNG với cấu hình, thông số kỹ thuật, giá bán và tình trạng hàng cập nhật.",
+  },
+  "/dien-thoai": {
+    title: "Điện thoại XUNG | XUNG",
+    description: "Khám phá điện thoại XUNG, xem thông số màn hình, camera, dung lượng và giá bán.",
+  },
+  "/phu-kien": {
+    title: "Phụ kiện công nghệ và âm thanh | XUNG",
+    description: "Khám phá tai nghe, bàn phím và phụ kiện công nghệ XUNG. Xem thông số và giá bán sản phẩm.",
+  },
+  "/khuyen-mai": {
+    title: "Sản phẩm khuyến mãi | XUNG",
+    description: "Xem các sản phẩm công nghệ đang ưu đãi tại XUNG, cùng giá bán và thông tin sản phẩm.",
+  },
+};
+
+async function sendCatalogPage(route, res, next) {
+  try {
+    const template = await fs.readFile(path.join(root, "san-pham.html"), "utf8");
+    const info = catalogPages[route];
+    const canonicalUrl = new URL(route, `${publicSiteUrl}/`).href;
+    const seoHead = `<title>${escapeXml(info.title)}</title>
+    <meta name="description" content="${escapeXml(info.description)}" />
+    <link rel="canonical" href="${escapeXml(canonicalUrl)}" />`;
+    const page = template.replace(
+      /<!-- CATALOG_SEO_HEAD_START -->[\s\S]*?<!-- CATALOG_SEO_HEAD_END -->/,
+      seoHead
+    );
+    res.type("html").send(page);
+  } catch (error) { next(error); }
+}
+
+for (const route of Object.keys(catalogPages)) {
+  app.get(route, (req, res, next) => sendCatalogPage(route, res, next));
+}
+
+app.get("/san-pham.html", (req, res) => {
+  const category = typeof req.query.category === "string" ? req.query.category : "";
+  const sort = typeof req.query.sort === "string" ? req.query.sort : "";
+  const route = sort === "sale"
+    ? "/khuyen-mai"
+    : ({ laptop: "/laptop", phone: "/dien-thoai", accessory: "/phu-kien" }[category] || "/san-pham");
+  const query = new URLSearchParams();
+  if (typeof req.query.q === "string" && req.query.q.trim()) query.set("q", req.query.q.trim());
+  if (sort && sort !== "sale") query.set("sort", sort);
+  const search = query.toString();
+  res.redirect(301, `${route}${search ? `?${search}` : ""}`);
+});
+
+for (const [legacyPath, cleanPath] of Object.entries({
+  "/index.html": "/",
+  "/gio-hang.html": "/gio-hang",
+  "/don-hang.html": "/don-hang",
+  "/tai-khoan.html": "/tai-khoan",
+  "/admin.html": "/quan-tri",
+})) {
+  app.get(legacyPath, (req, res) => {
+    const query = new URLSearchParams(req.query);
+    const search = query.toString();
+    res.redirect(301, `${cleanPath}${search ? `?${search}` : ""}`);
+  });
+}
+
+for (const [route, file] of Object.entries({
+  "/gio-hang": "gio-hang.html",
+  "/don-hang": "don-hang.html",
+  "/tai-khoan": "tai-khoan.html",
+  "/quan-tri": "admin.html",
+})) {
+  app.get(route, (req, res) => res.sendFile(path.join(root, file)));
+}
+
+app.get("/sitemap.xml", async (req, res, next) => {
+  try {
+    const result = await pool.request().query(`
+      SELECT p.Slug, p.UpdatedAt
+      FROM dbo.Products AS p
+      INNER JOIN dbo.Categories AS c ON c.CategoryId = p.CategoryId
+      WHERE p.IsActive = 1 AND c.IsActive = 1
+      ORDER BY p.Slug;
+    `);
+    const staticUrls = ["/", ...Object.keys(catalogPages)];
+    const entries = [
+      ...staticUrls.map(route => ({ url: new URL(route, `${publicSiteUrl}/`).href })),
+      ...result.recordset.map(row => ({
+        url: new URL(`/san-pham/${encodeURIComponent(row.Slug)}`, `${publicSiteUrl}/`).href,
+        lastModified: row.UpdatedAt ? new Date(row.UpdatedAt).toISOString().slice(0, 10) : null,
+      })),
+    ];
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${entries.map(entry =>
+      `<url><loc>${escapeXml(entry.url)}</loc>${entry.lastModified ? `<lastmod>${entry.lastModified}</lastmod>` : ""}</url>`
+    ).join("")}</urlset>`;
+    res.type("application/xml").send(xml);
+  } catch (error) { next(error); }
+});
+
+app.get("/robots.txt", (req, res) => {
+  res.type("text/plain").send([
+    "User-agent: *",
+    "Allow: /",
+    "Disallow: /api/",
+    "Disallow: /quan-tri",
+    "Disallow: /gio-hang",
+    "Disallow: /don-hang",
+    "Disallow: /tai-khoan",
+    "Disallow: /admin.html",
+    "Disallow: /gio-hang.html",
+    "Disallow: /don-hang.html",
+    "Disallow: /tai-khoan.html",
+    `Sitemap: ${publicSiteUrl}/sitemap.xml`,
+    "",
+  ].join("\n"));
 });
 
 app.post("/api/auth/register", authLimiter, async (req, res, next) => {
@@ -515,6 +791,39 @@ app.delete("/api/cart", requireAuth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+app.get("/api/payment/vnpay/return", async (req, res, next) => {
+  const params = getVnpayParams(req.query);
+  const orderNumber = params.vnp_TxnRef || "";
+  if (!vnpayConfig.tmnCode || !vnpayConfig.hashSecret || !verifyVnpayResponse(params, vnpayConfig)) {
+    return res.redirect(`/don-hang?vnpay=failed&order=${encodeURIComponent(orderNumber)}`);
+  }
+  if (!hasRequiredVnpayResult(params)) {
+    return res.redirect(`/don-hang?vnpay=failed&order=${encodeURIComponent(orderNumber)}`);
+  }
+  try {
+    const result = await applyVnpayResult(params);
+    const outcome = result.paid ? "success" : "failed";
+    res.redirect(`/don-hang?vnpay=${outcome}&order=${encodeURIComponent(orderNumber)}`);
+  } catch (error) { next(error); }
+});
+
+app.get("/api/payment/vnpay/ipn", async (req, res, next) => {
+  const params = getVnpayParams(req.query);
+  if (!vnpayConfig.tmnCode || !vnpayConfig.hashSecret) {
+    return res.json({ RspCode: "99", Message: "VNPay configuration missing" });
+  }
+  if (!verifyVnpayResponse(params, vnpayConfig)) {
+    return res.json({ RspCode: "97", Message: "Invalid signature" });
+  }
+  if (!hasRequiredVnpayResult(params)) {
+    return res.json({ RspCode: "99", Message: "Payment result missing" });
+  }
+  try {
+    const result = await applyVnpayResult(params);
+    res.json({ RspCode: result.code, Message: result.message });
+  } catch (error) { next(error); }
+});
+
 app.post("/api/orders", requireAuth, async (req, res, next) => {
   const name = String(req.body.name || "").trim();
   const email = String(req.body.email || "").trim().toLowerCase();
@@ -525,7 +834,10 @@ app.post("/api/orders", requireAuth, async (req, res, next) => {
   const note = String(req.body.note || "").trim();
   if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !phone || !address || !city) return apiError(res, 400, "Vui lòng nhập đủ tên, email, số điện thoại và địa chỉ giao hàng.");
   if (name.length > 160 || email.length > 254 || phone.length > 30 || address.length > 500 || city.length > 120 || note.length > 1000) return apiError(res, 400, "Một hoặc nhiều trường vượt quá độ dài cho phép.");
-  if (!["cod", "bank_transfer", "online"].includes(paymentMethod)) return apiError(res, 400, "Phương thức thanh toán không hợp lệ.");
+  if (!["cod", "online"].includes(paymentMethod)) return apiError(res, 400, "Phương thức thanh toán không hợp lệ.");
+  if (paymentMethod === "online" && (!vnpayConfig.tmnCode || !vnpayConfig.hashSecret)) {
+    return apiError(res, 503, "Chưa cấu hình VNPAY_TMN_CODE và VNPAY_HASH_SECRET cho môi trường Sandbox trong file .env.");
+  }
   const transaction = new sql.Transaction(pool);
   try {
     await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
@@ -550,7 +862,15 @@ app.post("/api/orders", requireAuth, async (req, res, next) => {
       }
     }
     const subtotal = items.reduce((sum, item) => sum + Number(item.Price) * item.Quantity, 0);
-    const orderNumber = `XG-${Date.now()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    const orderNumber = createOrderNumber(paymentMethod === "online");
+    const paymentUrl = paymentMethod === "online"
+      ? buildVnpayPaymentUrl({
+        ...vnpayConfig,
+        orderReference: orderNumber,
+        amount: subtotal,
+        ipAddress: getVnpayIpAddress(req),
+      })
+      : null;
     const orderInsert = await new sql.Request(transaction)
       .input("OrderNumber", sql.NVarChar(32), orderNumber)
       .input("UserId", sql.Int, req.session.userId)
@@ -564,18 +884,19 @@ app.post("/api/orders", requireAuth, async (req, res, next) => {
       .input("Subtotal", sql.Decimal(18, 2), subtotal)
       .input("TotalAmount", sql.Decimal(18, 2), subtotal)
       .input("PaymentMethod", sql.NVarChar(24), paymentMethod)
+      .input("PaymentStatus", sql.NVarChar(24), paymentMethod === "online" ? "pending" : "unpaid")
       .input("CustomerNote", sql.NVarChar(1000), note ? note.slice(0, 1000) : null)
       .query(`
         INSERT INTO dbo.Orders
           (OrderNumber, UserId, CustomerName, CustomerEmail, CustomerPhone,
            ShippingAddress, ShippingWard, ShippingDistrict, ShippingCity,
-           Subtotal, TotalAmount, PaymentMethod, CustomerNote)
+           Subtotal, TotalAmount, PaymentMethod, PaymentStatus, CustomerNote)
         OUTPUT inserted.OrderId, inserted.OrderNumber, inserted.TotalAmount,
                inserted.OrderStatus, inserted.CreatedAt
         VALUES
           (@OrderNumber, @UserId, @CustomerName, @CustomerEmail, @CustomerPhone,
            @ShippingAddress, @Ward, @District, @City,
-           @Subtotal, @TotalAmount, @PaymentMethod, @CustomerNote);
+           @Subtotal, @TotalAmount, @PaymentMethod, @PaymentStatus, @CustomerNote);
       `);
     const order = orderInsert.recordset[0];
     for (const item of items) {
@@ -603,6 +924,7 @@ app.post("/api/orders", requireAuth, async (req, res, next) => {
     await new sql.Request(transaction).input("CartId", sql.BigInt, cartId).query("UPDATE dbo.Carts SET IsActive = 0, UpdatedAt = SYSUTCDATETIME() WHERE CartId = @CartId;");
     await transaction.commit();
     res.status(201).json({
+      paymentUrl,
       order: {
         id: order.OrderId,
         number: order.OrderNumber,

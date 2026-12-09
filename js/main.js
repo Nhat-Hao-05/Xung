@@ -11,9 +11,9 @@ function productCard(product, compact = false) {
     : "";
   return `<article class="card ${compact ? "compact" : ""}" data-product-id="${safe(product.id)}">
     <div class="card-media"><div class="card-top"><span class="tag ${product.hot ? "hot" : ""}">${safe(product.tag)}</span><button class="heart" aria-label="Yêu thích" data-wishlist="${safe(product.id)}"><img src="images/icons/heart.svg" alt=""></button></div>
-      <a href="chi-tiet.html?id=${id}"><img class="card-img" src="${safe(product.image)}" alt="${safe(product.name)}"></a>
+      <a href="/san-pham/${id}"><img class="card-img" src="${safe(product.image)}" alt="${safe(product.name)}"></a>
     </div>
-    <div class="card-body"><span class="card-cat">${safe(product.cat)}</span><h3 class="card-name"><a href="chi-tiet.html?id=${id}">${safe(product.name)}</a></h3><p class="card-spec">${safe(product.spec)}</p>
+    <div class="card-body"><span class="card-cat">${safe(product.cat)}</span><h3 class="card-name"><a href="/san-pham/${id}">${safe(product.name)}</a></h3><p class="card-spec">${safe(product.spec)}</p>
       <div class="rating"><b>★</b><span>${safe(product.rating)}</span></div><div class="price-row"><div>${oldPrice}<span class="price">${XungAPI.formatPrice(product.price)}</span></div><button class="add-btn" aria-label="Thêm vào giỏ"><img src="images/icons/plus.svg" alt=""></button></div>
     </div></article>`;
 }

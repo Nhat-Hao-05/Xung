@@ -43,7 +43,7 @@ async function addToCart(productSlug) {
         sessionStorage.setItem("xung-pending-cart", productSlug);
         sessionStorage.setItem("xung-return-to", location.pathname + location.search);
       } catch { /* Continue to login if storage is unavailable. */ }
-      location.href = "tai-khoan.html";
+      location.href = "/tai-khoan";
       return null;
     }
     alert(error.message);
@@ -59,27 +59,82 @@ function renderProductCard(product) {
     : "";
   return `<article class="card" data-product-id="${safeText(product.id)}">
     <div class="card-media"><div class="card-top"><span class="tag ${product.hot ? "hot" : ""}">${safeText(product.tag)}</span><button class="heart" aria-label="Yêu thích" data-wishlist="${safeText(product.id)}"><img src="images/icons/heart.svg" alt=""></button></div>
-      <a href="chi-tiet.html?id=${slug}"><img class="card-img" src="${safeText(product.image)}" alt="${safeText(product.name)}"></a>
+      <a href="/san-pham/${slug}"><img class="card-img" src="${safeText(product.image)}" alt="${safeText(product.name)}"></a>
     </div>
-    <div class="card-body"><span class="card-cat">${safeText(product.cat)}</span><h3 class="card-name"><a href="chi-tiet.html?id=${slug}">${safeText(product.name)}</a></h3><p class="card-spec">${safeText(product.spec)}</p>
+    <div class="card-body"><span class="card-cat">${safeText(product.cat)}</span><h3 class="card-name"><a href="/san-pham/${slug}">${safeText(product.name)}</a></h3><p class="card-spec">${safeText(product.spec)}</p>
       <div class="rating"><b>★</b><span>${safeText(product.rating)}</span></div><div class="price-row"><div>${oldPrice}<span class="price">${formatPrice(product.price)}</span></div><button class="add-btn" aria-label="Thêm vào giỏ"><img src="images/icons/plus.svg" alt=""></button></div>
     </div></article>`;
 }
 
 const catalogGrid = document.getElementById("catalogGrid");
 if (catalogGrid) {
-  let selectedCategory = new URLSearchParams(location.search).get("category") || "all";
   const searchField = document.getElementById("catalogSearch");
   const sortField = document.getElementById("catalogSort");
   const resultCount = document.getElementById("resultCount");
   const emptyState = document.getElementById("catalogEmpty");
   const categoryButtons = [...document.querySelectorAll(".category-filter")];
-  searchField.value = new URLSearchParams(location.search).get("q") || "";
+  const categoryRoutes = {
+    all: "/san-pham",
+    laptop: "/laptop",
+    phone: "/dien-thoai",
+    accessory: "/phu-kien",
+  };
+  const routeCategories = {
+    "/laptop": "laptop",
+    "/dien-thoai": "phone",
+    "/phu-kien": "accessory",
+  };
+  const params = new URLSearchParams(location.search);
+  let selectedCategory = routeCategories[location.pathname] || params.get("category") || "all";
+  searchField.value = params.get("q") || "";
   if (!["all", "laptop", "phone", "accessory"].includes(selectedCategory)) selectedCategory = "all";
-  if (new URLSearchParams(location.search).get("sort") === "sale") sortField.value = "sale";
+  const initialSort = location.pathname === "/khuyen-mai" ? "sale" : params.get("sort");
+  sortField.value = ["featured", "price-asc", "price-desc", "sale"].includes(initialSort)
+    ? initialSort
+    : "featured";
 
   let searchTimer;
+  function syncCatalogSelection() {
+    categoryButtons.forEach(button => {
+      button.classList.toggle("active", button.dataset.category === selectedCategory);
+    });
+
+    document.querySelectorAll("[data-catalog-category-link]").forEach(link => {
+      const active = link.dataset.catalogCategoryLink === selectedCategory
+        && !(selectedCategory === "all" && sortField.value === "sale");
+      link.classList.toggle("active", active);
+      if (active) link.setAttribute("aria-current", "page");
+      else link.removeAttribute("aria-current");
+    });
+
+    const promoLink = document.querySelector("[data-catalog-promo-link]");
+    if (promoLink) {
+      const active = selectedCategory === "all" && sortField.value === "sale";
+      promoLink.classList.toggle("active", active);
+      if (active) promoLink.setAttribute("aria-current", "page");
+      else promoLink.removeAttribute("aria-current");
+    }
+  }
+
+  function syncCatalogUrl(replace = true) {
+    const route = selectedCategory === "all" && sortField.value === "sale"
+      ? "/khuyen-mai"
+      : categoryRoutes[selectedCategory];
+    const query = new URLSearchParams();
+    if (searchField.value.trim()) query.set("q", searchField.value.trim());
+    if (sortField.value !== "featured" && !(selectedCategory === "all" && sortField.value === "sale")) {
+      query.set("sort", sortField.value);
+    }
+    const search = query.toString();
+    const url = `${route}${search ? `?${search}` : ""}`;
+    window.history[replace ? "replaceState" : "pushState"]({}, "", url);
+    const canonical = document.querySelector('link[rel="canonical"]');
+    if (canonical) canonical.href = `${location.origin}${route}`;
+    syncCatalogSelection();
+  }
+
   async function renderCatalog() {
+    syncCatalogUrl();
     catalogGrid.setAttribute("aria-busy", "true");
     const params = new URLSearchParams();
     if (selectedCategory !== "all") params.set("category", selectedCategory);
@@ -101,10 +156,10 @@ if (catalogGrid) {
   }
 
   categoryButtons.forEach(button => {
-    button.classList.toggle("active", button.dataset.category === selectedCategory);
     button.addEventListener("click", () => {
       selectedCategory = button.dataset.category;
-      categoryButtons.forEach(item => item.classList.toggle("active", item === button));
+      if (sortField.value === "sale") sortField.value = "featured";
+      syncCatalogUrl(false);
       renderCatalog();
     });
   });
@@ -113,29 +168,43 @@ if (catalogGrid) {
     searchTimer = window.setTimeout(renderCatalog, 220);
   });
   sortField.addEventListener("change", renderCatalog);
+  window.addEventListener("popstate", () => {
+    const currentParams = new URLSearchParams(location.search);
+    selectedCategory = routeCategories[location.pathname] || currentParams.get("category") || "all";
+    if (!["all", "laptop", "phone", "accessory"].includes(selectedCategory)) selectedCategory = "all";
+    searchField.value = currentParams.get("q") || "";
+    const sort = location.pathname === "/khuyen-mai" ? "sale" : currentParams.get("sort");
+    sortField.value = ["featured", "price-asc", "price-desc", "sale"].includes(sort)
+      ? sort
+      : "featured";
+    syncCatalogSelection();
+    renderCatalog();
+  });
   renderCatalog();
 }
 
 const detailRoot = document.getElementById("productDetail");
 if (detailRoot) {
-  const slug = new URLSearchParams(location.search).get("id");
+  const slug = location.pathname.startsWith("/san-pham/")
+    ? decodeURIComponent(location.pathname.slice("/san-pham/".length))
+    : new URLSearchParams(location.search).get("id");
   async function renderProductDetail() {
     try {
       const product = await XungAPI.get(`/api/products/${encodeURIComponent(slug || "")}`);
-      document.title = `${product.name} | XUNG`;
+      document.title = `${product.name} ${product.cat} | XUNG`;
       document.getElementById("productBreadcrumb").textContent = product.name;
       const oldPrice = product.oldPrice && product.oldPrice > product.price
         ? `<span class="price-old">${formatPrice(product.oldPrice)}</span>`
         : "";
-      detailRoot.innerHTML = `<div class="detail-image"><span class="tag ${product.hot ? "hot" : ""}">${safeText(product.tag)}</span><img src="${safeText(product.image)}" alt="${safeText(product.name)}"></div>
+      detailRoot.innerHTML = `<div class="detail-image"><span class="tag ${product.hot ? "hot" : ""}">${safeText(product.tag)}</span><img src="${safeText(product.image)}" alt="${safeText(product.name)} - ${safeText(product.spec)}"></div>
         <div class="detail-copy"><span class="card-cat">${safeText(product.cat)}</span><h1>${safeText(product.name)}</h1><div class="rating"><b>★</b><span>${safeText(product.rating)}</span></div><p class="detail-description-copy">${safeText(product.description)}</p>
           <div class="detail-price">${oldPrice}<strong>${formatPrice(product.price)}</strong></div><p class="detail-spec">${safeText(product.detail)}</p>
           <p class="stock-note">Còn ${product.stockQuantity} sản phẩm</p>
-          <div class="detail-actions"><button class="btn btn-primary" data-add-product="${safeText(product.id)}" type="button">Thêm vào giỏ <img src="images/icons/shopping-bag.svg" alt=""></button><a class="btn btn-secondary" href="gio-hang.html">Xem giỏ hàng</a></div>
+          <div class="detail-actions"><button class="btn btn-primary" data-add-product="${safeText(product.id)}" type="button">Thêm vào giỏ <img src="images/icons/shopping-bag.svg" alt=""></button><a class="btn btn-secondary" href="/gio-hang">Xem giỏ hàng</a></div>
           <div class="detail-delivery"><img src="images/icons/truck.svg" alt=""><span>Giao hàng nhanh, miễn phí vận chuyển cho đơn hàng này.</span></div>
         </div>`;
     } catch (error) {
-      detailRoot.innerHTML = `<div class="empty-state"><strong>Không tải được sản phẩm</strong><span>${safeText(error.message)}</span><a class="btn btn-primary" href="san-pham.html">Quay lại cửa hàng</a></div>`;
+      detailRoot.innerHTML = `<div class="empty-state"><strong>Không tải được sản phẩm</strong><span>${safeText(error.message)}</span><a class="btn btn-primary" href="/san-pham">Quay lại cửa hàng</a></div>`;
     }
   }
   renderProductDetail();
@@ -154,8 +223,7 @@ if (cartItemsRoot) {
   function renderReceipt(receipt) {
     const paymentMethods = {
       cod: "Thanh toán khi nhận hàng",
-      bank_transfer: "Chuyển khoản",
-      online: "Thanh toán trực tuyến",
+      online: "VNPay Sandbox (thử nghiệm)",
     };
     const date = new Date(receipt.createdAt);
     document.getElementById("receiptNumber").textContent = receipt.number;
@@ -171,6 +239,7 @@ if (cartItemsRoot) {
     ].filter(Boolean).join(", ");
     document.getElementById("receiptPayment").textContent =
       `Phương thức thanh toán: ${paymentMethods[receipt.paymentMethod] || receipt.paymentMethod}`;
+    document.querySelector(".receipt-status").textContent = "Đang chờ xác nhận";
     document.getElementById("receiptItems").innerHTML = receipt.items.map(item => `
       <tr>
         <td>${safeText(item.name)}</td>
@@ -193,7 +262,7 @@ if (cartItemsRoot) {
   function renderCart(cart) {
     const items = cart.items || [];
     cartItemsRoot.innerHTML = items.map(item => `<article class="cart-row" data-cart-line="${safeText(item.id)}">
-      <div class="cart-product"><a href="chi-tiet.html?id=${encodeURIComponent(item.id)}"><img src="${safeText(item.image)}" alt="${safeText(item.name)}"></a><div><a class="cart-product-name" href="chi-tiet.html?id=${encodeURIComponent(item.id)}">${safeText(item.name)}</a><span>${safeText(item.spec)}</span><button class="remove-item" data-remove="${safeText(item.id)}" type="button">Xóa</button></div></div>
+      <div class="cart-product"><a href="/san-pham/${encodeURIComponent(item.id)}"><img src="${safeText(item.image)}" alt="${safeText(item.name)} - ${safeText(item.spec)}"></a><div><a class="cart-product-name" href="/san-pham/${encodeURIComponent(item.id)}">${safeText(item.name)}</a><span>${safeText(item.spec)}</span><button class="remove-item" data-remove="${safeText(item.id)}" type="button">Xóa</button></div></div>
       <strong class="cart-unit-price">${formatPrice(item.price)}</strong><div class="quantity-control"><button type="button" data-quantity="-1" data-id="${safeText(item.id)}" aria-label="Giảm số lượng">−</button><span>${item.quantity}</span><button type="button" data-quantity="1" data-id="${safeText(item.id)}" aria-label="Tăng số lượng">+</button></div><strong class="cart-line-total">${formatPrice(item.lineTotal)}</strong>
     </article>`).join("");
     const hasItems = items.length > 0;
@@ -214,7 +283,7 @@ if (cartItemsRoot) {
         tableHead.hidden = true;
         cartItemsRoot.innerHTML = "";
         empty.hidden = false;
-        empty.innerHTML = '<strong>Đăng nhập để dùng giỏ hàng</strong><span>Giỏ hàng sẽ được lưu cùng tài khoản của bạn.</span><a class="btn btn-primary" href="tai-khoan.html">Đăng nhập hoặc đăng ký</a>';
+        empty.innerHTML = '<strong>Đăng nhập để dùng giỏ hàng</strong><span>Giỏ hàng sẽ được lưu cùng tài khoản của bạn.</span><a class="btn btn-primary" href="/tai-khoan">Đăng nhập hoặc đăng ký</a>';
         return;
       }
       renderCart(await XungAPI.get("/api/cart"));
@@ -225,7 +294,7 @@ if (cartItemsRoot) {
       cartItemsRoot.innerHTML = "";
       empty.hidden = false;
       empty.innerHTML = error.status === 401
-        ? '<strong>Đăng nhập để dùng giỏ hàng</strong><span>Giỏ hàng sẽ được lưu cùng tài khoản của bạn.</span><a class="btn btn-primary" href="tai-khoan.html">Đăng nhập hoặc đăng ký</a>'
+        ? '<strong>Đăng nhập để dùng giỏ hàng</strong><span>Giỏ hàng sẽ được lưu cùng tài khoản của bạn.</span><a class="btn btn-primary" href="/tai-khoan">Đăng nhập hoặc đăng ký</a>'
         : `<strong>Không tải được giỏ hàng</strong><span>${safeText(error.message)}</span>`;
     }
   }
@@ -245,11 +314,22 @@ if (cartItemsRoot) {
   });
 
   if (checkoutButton && checkoutDialog && checkoutForm) {
+    const paymentMethod = checkoutForm.querySelector('[name="paymentMethod"]');
+    const vnpaySandboxNotice = document.getElementById("vnpaySandboxNotice");
+    const checkoutSubmit = checkoutForm.querySelector('[type="submit"]');
+    function updatePaymentMethodUi() {
+      const useVnpay = paymentMethod.value === "online";
+      vnpaySandboxNotice.hidden = !useVnpay;
+      checkoutSubmit.textContent = useVnpay ? "Thanh toán qua VNPay Sandbox" : "Đặt hàng";
+    }
+
+    paymentMethod.addEventListener("change", updatePaymentMethodUi);
+    updatePaymentMethodUi();
     checkoutButton.addEventListener("click", async () => {
       try {
         const profile = await XungAPI.get("/api/auth/me");
         if (!profile.user) {
-          location.href = "tai-khoan.html";
+          location.href = "/tai-khoan";
           return;
         }
         const cart = await XungAPI.get("/api/cart");
@@ -259,7 +339,7 @@ if (cartItemsRoot) {
         document.getElementById("checkoutMessage").textContent = "";
         checkoutDialog.showModal();
       } catch (error) {
-        if (error.status === 401) location.href = "tai-khoan.html";
+        if (error.status === 401) location.href = "/tai-khoan";
         else alert(error.message);
       }
     });
@@ -273,12 +353,19 @@ if (cartItemsRoot) {
       const submit = checkoutForm.querySelector("[type=submit]");
       const message = document.getElementById("checkoutMessage");
       submit.disabled = true;
-      message.textContent = "Đang tạo đơn hàng…";
+      message.textContent = paymentMethod.value === "online"
+        ? "Đang tạo đơn và chuyển đến VNPay Sandbox…"
+        : "Đang tạo đơn hàng…";
       try {
         const data = Object.fromEntries(new FormData(checkoutForm));
         const result = await XungAPI.post("/api/orders", data);
+        if (result.paymentUrl) {
+          window.location.assign(result.paymentUrl);
+          return;
+        }
         checkoutDialog.close();
         checkoutForm.reset();
+        updatePaymentMethodUi();
         if (result.receipt) {
           renderReceipt(result.receipt);
         } else {
@@ -316,7 +403,7 @@ async function toggleWishlist(button) {
       button.classList.add("liked");
     }
   } catch (error) {
-    if (error.status === 401) location.href = "tai-khoan.html";
+    if (error.status === 401) location.href = "/tai-khoan";
     else alert(error.message);
   }
 }
@@ -334,7 +421,7 @@ document.addEventListener("click", event => {
 
 document.querySelectorAll("[data-site-search]").forEach(input => {
   input.addEventListener("keydown", event => {
-    if (event.key === "Enter" && input.value.trim()) location.href = `san-pham.html?q=${encodeURIComponent(input.value.trim())}`;
+    if (event.key === "Enter" && input.value.trim()) location.href = `/san-pham?q=${encodeURIComponent(input.value.trim())}`;
   });
 });
 

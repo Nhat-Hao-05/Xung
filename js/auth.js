@@ -22,96 +22,17 @@ function setAuthMode(mode) {
   }
 }
 
-let accountOrdersRequest = 0;
-
-async function loadAccountOrders() {
-  const ordersRoot = document.getElementById("accountOrders");
-  if (!ordersRoot) return;
-  const requestId = ++accountOrdersRequest;
-  const refreshButton = document.getElementById("refreshOrdersButton");
-  ordersRoot.setAttribute("aria-busy", "true");
-  if (refreshButton) refreshButton.disabled = true;
-  try {
-    const orders = await XungAPI.get("/api/orders");
-    if (requestId !== accountOrdersRequest) return;
-    if (!orders.length) {
-      ordersRoot.innerHTML = '<p class="account-orders-state">Bạn chưa có đơn hàng nào. Đơn đã đặt sẽ xuất hiện tại đây.</p>';
-      return;
-    }
-    const statusLabels = {
-      pending: "Chờ xác nhận",
-      confirmed: "Đã xác nhận",
-      shipping: "Đang giao hàng",
-      completed: "Đã giao",
-      cancelled: "Đã hủy",
-    };
-    const paymentLabels = {
-      cod: "Thanh toán khi nhận hàng",
-      bank_transfer: "Chuyển khoản",
-      online: "Thanh toán trực tuyến",
-    };
-    const paymentStatusLabels = {
-      unpaid: "Chưa thanh toán",
-      pending: "Đang xử lý thanh toán",
-      paid: "Đã thanh toán",
-      refunded: "Đã hoàn tiền",
-      failed: "Thanh toán thất bại",
-    };
-    const stages = ["pending", "confirmed", "shipping", "completed"];
-    ordersRoot.innerHTML = orders.map(order => {
-      const currentStage = stages.indexOf(order.status);
-      const progress = order.status === "cancelled"
-        ? '<p class="account-order-cancelled">Đơn hàng đã bị hủy.</p>'
-        : `<ol class="account-order-progress" aria-label="Tiến độ đơn hàng">${stages.map((stage, index) => {
-          const state = index < currentStage ? "done" : index === currentStage ? "current" : "";
-          return `<li class="${state}"><span></span><small>${statusLabels[stage]}</small></li>`;
-        }).join("")}</ol>`;
-      const items = (order.items || []).map(item => `
-        <li><span>${XungAPI.escapeHtml(item.name)} × ${Number(item.quantity)}</span><strong>${XungAPI.formatPrice(item.total)}</strong></li>
-      `).join("");
-      const date = new Date(order.createdAt);
-      const displayDate = Number.isNaN(date.getTime()) ? "" : date.toLocaleString("vi-VN");
-      return `
-        <article class="account-order">
-          <header class="account-order-header">
-            <div><span class="account-order-label">Mã đơn hàng</span><strong>${XungAPI.escapeHtml(order.number)}</strong></div>
-            <span class="account-order-status ${order.status === "cancelled" ? "cancelled" : ""}">${statusLabels[order.status] || XungAPI.escapeHtml(order.status)}</span>
-          </header>
-          <p class="account-order-date">${XungAPI.escapeHtml(displayDate)}</p>
-          ${progress}
-          <details class="account-order-details">
-            <summary>Xem chi tiết đơn hàng</summary>
-            <ul class="account-order-items">${items}</ul>
-            <div class="account-order-shipping">
-              <span>Người nhận: ${XungAPI.escapeHtml(order.customerName)}</span>
-              <span>Điện thoại: ${XungAPI.escapeHtml(order.customerPhone)}</span>
-              <span>Địa chỉ: ${XungAPI.escapeHtml(order.shippingAddress)}</span>
-              <span>Thanh toán: ${paymentLabels[order.paymentMethod] || XungAPI.escapeHtml(order.paymentMethod)} (${paymentStatusLabels[order.paymentStatus] || XungAPI.escapeHtml(order.paymentStatus)})</span>
-            </div>
-            <div class="account-order-total"><span>Tổng cộng</span><strong>${XungAPI.formatPrice(order.total)}</strong></div>
-          </details>
-        </article>
-      `;
-    }).join("");
-  } catch (error) {
-    if (requestId !== accountOrdersRequest) return;
-    ordersRoot.innerHTML = `<p class="account-orders-state error">Không tải được đơn hàng: ${XungAPI.escapeHtml(error.message)}</p>`;
-  } finally {
-    if (requestId === accountOrdersRequest) {
-      ordersRoot.removeAttribute("aria-busy");
-      if (refreshButton) refreshButton.disabled = false;
-    }
-  }
-}
-
 function renderAuthState(user) {
   const nav = document.querySelector(".nav");
   if (nav) {
+    nav.querySelectorAll("[data-orders-link]").forEach(link => {
+      link.hidden = Boolean(user && user.role === "admin");
+    });
     let adminLink = nav.querySelector("[data-admin-link]");
     if (user && user.role === "admin") {
       if (!adminLink) {
         adminLink = document.createElement("a");
-        adminLink.href = "admin.html";
+        adminLink.href = "/quan-tri";
         adminLink.dataset.adminLink = "";
         adminLink.textContent = "Quản trị";
         const pledge = nav.querySelector(".pledge");
@@ -135,7 +56,6 @@ function renderAuthState(user) {
   forms.hidden = Boolean(user);
   signedIn.hidden = !user;
   if (user) {
-    loadAccountOrders();
     const displayName = user.name || user.email.split("@")[0];
     const accountEmail = document.getElementById("accountEmail");
     const accountAvatar = document.getElementById("accountAvatar");
@@ -176,9 +96,6 @@ function renderAuthState(user) {
   }
 }
 
-const refreshOrdersButton = document.getElementById("refreshOrdersButton");
-if (refreshOrdersButton) refreshOrdersButton.addEventListener("click", loadAccountOrders);
-
 async function finishAuthentication(user) {
   renderAuthState(user);
   if (window.XungStore) await window.XungStore.refreshCartCount();
@@ -202,6 +119,12 @@ async function finishAuthentication(user) {
       }
     }
     if (returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")) location.href = returnTo;
+  }
+  const next = new URLSearchParams(location.search).get("next");
+  if (next === "don-hang" || next === "don-hang.html") {
+    location.replace(user.role === "admin" ? "/quan-tri" : "/don-hang");
+  } else if ((next === "quan-tri" || next === "admin.html") && user.role === "admin") {
+    location.replace("/quan-tri");
   }
 }
 
@@ -331,7 +254,7 @@ if (profileForm) {
       message.textContent = "Đã lưu thông tin tài khoản thành công.";
     } catch (error) {
       if (error.status === 405) {
-        message.textContent = "Không kết nối được API cập nhật. Hãy mở trang tại http://localhost:3000/tai-khoan.html, không dùng Live Server cổng 5500.";
+        message.textContent = "Không kết nối được API cập nhật. Hãy mở trang tại http://localhost:3000/tai-khoan, không dùng Live Server cổng 5500.";
       } else if (error.status === 404) {
         message.textContent = "API đang chạy phiên bản cũ hoặc sai thư mục. Hãy dừng server bằng Ctrl+C rồi chạy npm start trong D:\\web-ban-hang\\web-ban-hang.";
       } else if (error.status === 401) {

@@ -1548,6 +1548,51 @@
   color: #ff8992;
   font-size: 12px;
 }
+.orders-page-content {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding-top: 0;
+  border-top: 0;
+}
+.nav a[hidden] {
+  display: none;
+}
+.orders-page-content .account-orders-heading {
+  align-items: flex-end;
+  margin-bottom: 24px;
+}
+.orders-page-content .eyebrow {
+  margin-bottom: 8px;
+}
+.orders-page-content h1 {
+  font-size: clamp(30px, 4vw, 42px);
+  letter-spacing: -0.045em;
+}
+.orders-page-content .account-orders-heading p:not(.eyebrow) {
+  margin-top: 7px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.orders-payment-message {
+  margin-bottom: 16px;
+  padding: 14px;
+  border: 1px solid #31533b;
+  border-radius: 7px;
+  color: #b8edc4;
+  background: #101a13;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.orders-payment-message[hidden] { display: none; }
+.orders-payment-message.error {
+  border-color: #55363a;
+  color: #ff9aa3;
+  background: #271619;
+}
+.orders-page-content .account-order {
+  padding: 20px;
+}
 .signed-copy {
   max-width: 360px;
   margin-top: 16px;
@@ -1718,6 +1763,26 @@
 .checkout-submit:disabled {
   opacity: 0.65;
   cursor: wait;
+}
+.vnpay-sandbox-notice {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid #34343c;
+  border-radius: 8px;
+  background: #111115;
+}
+.vnpay-sandbox-notice[hidden] {
+  display: none;
+}
+.vnpay-sandbox-notice strong {
+  color: #ffb86b;
+  font-size: 12px;
+}
+.vnpay-sandbox-notice p {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.5;
 }
 .receipt-dialog {
   width: min(680px, calc(100% - 28px));
