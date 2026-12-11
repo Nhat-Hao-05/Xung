@@ -42,5 +42,12 @@ test("escapes product content inserted into server-rendered HTML", () => {
   const unsafeProduct = { ...product, name: '<img src=x onerror="alert(1)">' };
 
   assert.doesNotMatch(renderProductSeoHead(unsafeProduct, "https://shop.example"), /<img src=x/);
-  assert.doesNotMatch(renderProductContent(unsafeProduct), /<img src=x/);
+  assert.doesNotMatch(renderProductContent(unsafeProduct, "https://shop.example"), /<img src=x/);
+});
+
+test("renders a Facebook share link for the canonical product URL", () => {
+  const content = renderProductContent(product, "https://shop.example");
+  assert.match(content, /Chia sẻ Facebook/);
+  assert.match(content, /facebook\.com\/sharer\/sharer\.php/);
+  assert.match(content, /shop\.example%2Fsan-pham%2Fblade-16/);
 });

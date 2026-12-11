@@ -3,8 +3,10 @@
   const ordersRoot = document.getElementById("ordersList");
   const refreshButton = document.getElementById("refreshOrdersButton");
   const paymentMessage = document.getElementById("ordersPaymentMessage");
-  const paymentReturn = new URLSearchParams(location.search).get("vnpay");
-  const returnedOrderNumber = new URLSearchParams(location.search).get("order");
+  const query = new URLSearchParams(location.search);
+  const vnpayReturn = query.get("vnpay");
+  const paypalReturn = query.get("paypal");
+  const returnedOrderNumber = query.get("order");
   let user;
   let requestId = 0;
 
@@ -19,6 +21,7 @@
     cod: "Thanh toán khi nhận hàng",
     bank_transfer: "Chuyển khoản",
     online: "VNPay Sandbox (thử nghiệm)",
+    paypal: "PayPal Sandbox (thử nghiệm bằng USD)",
   };
   const paymentStatusLabels = {
     unpaid: "Chưa thanh toán",
@@ -76,7 +79,7 @@
       ordersRoot.innerHTML = orders.length
         ? orders.map(renderOrder).join("")
         : '<p class="account-orders-state">Chưa có đơn hàng nào.</p>';
-      if (paymentReturn) {
+      if (vnpayReturn) {
         const order = orders.find(item => item.number === returnedOrderNumber);
         const message = order?.paymentStatus === "paid"
           ? `VNPay Sandbox xác nhận thanh toán thành công cho đơn ${order.number}.`
@@ -86,6 +89,18 @@
         paymentMessage.textContent = message;
         paymentMessage.hidden = false;
         paymentMessage.classList.toggle("error", order?.paymentStatus === "failed");
+      } else if (paypalReturn) {
+        const order = orders.find(item => item.number === returnedOrderNumber);
+        const message = paypalReturn === "cancelled"
+          ? "Bạn đã hủy thanh toán PayPal Sandbox."
+          : order?.paymentStatus === "paid"
+            ? `PayPal Sandbox xác nhận thanh toán thành công cho đơn ${order.number}.`
+            : order?.paymentStatus === "failed"
+              ? `Thanh toán PayPal Sandbox cho đơn ${order.number} chưa thành công.`
+              : "Chưa nhận được xác nhận thanh toán từ PayPal Sandbox. Hãy làm mới để kiểm tra trạng thái đơn hàng.";
+        paymentMessage.textContent = message;
+        paymentMessage.hidden = false;
+        paymentMessage.classList.toggle("error", paypalReturn === "failed" || order?.paymentStatus === "failed");
       }
     } catch (error) {
       if (currentRequest !== requestId) return;

@@ -106,6 +106,8 @@
         : `<span class="admin-muted">Không có dòng hàng</span>`;
       const paymentLabel = order.paymentMethod === "online"
         ? "VNPay Sandbox (thử nghiệm)"
+        : order.paymentMethod === "paypal"
+          ? "PayPal Sandbox (USD)"
         : order.paymentMethod || "";
       return `
         <tr data-order-row="${order.id}">

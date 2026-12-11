@@ -11,6 +11,14 @@ const helmet = require("helmet");
 const sql = require("mssql/msnodesqlv8");
 const { buildVnpayPaymentUrl, verifyVnpayResponse } = require("./lib/vnpay");
 const {
+  convertVndToUsd,
+  createPayPalOrder,
+  getPayPalOrder,
+  capturePayPalOrder,
+  hasExpectedPayPalOrder,
+  hasCompletedPayPalCapture,
+} = require("./lib/paypal");
+const {
   escapeXml,
   renderProductContent,
   renderProductSeoHead,
@@ -38,6 +46,11 @@ const vnpayConfig = {
   tmnCode: process.env.VNPAY_TMN_CODE || "",
   hashSecret: process.env.VNPAY_HASH_SECRET || "",
   returnUrl: process.env.VNPAY_RETURN_URL || `http://localhost:${port}/api/payment/vnpay/return`,
+};
+const paypalConfig = {
+  clientId: process.env.PAYPAL_CLIENT_ID || "",
+  clientSecret: process.env.PAYPAL_CLIENT_SECRET || "",
+  vndPerUsd: Number(process.env.PAYPAL_VND_TO_USD_RATE || 25000),
 };
 const connectionString = [
   `Driver={${sqlDriver}}`,
@@ -188,6 +201,58 @@ async function applyVnpayResult(params) {
     await transaction.commit();
     transactionOpen = false;
     return { code: "00", message: "Confirm Success", paid };
+  } catch (error) {
+    if (transactionOpen) await transaction.rollback().catch(() => {});
+    throw error;
+  }
+}
+
+async function cancelPendingPayPalOrder(orderNumber, userId) {
+  const transaction = new sql.Transaction(pool);
+  let transactionOpen = false;
+  try {
+    await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
+    transactionOpen = true;
+    const result = await new sql.Request(transaction)
+      .input("OrderNumber", sql.NVarChar(32), orderNumber)
+      .query(`
+        SELECT OrderId, UserId, PaymentMethod, PaymentStatus
+        FROM dbo.Orders WITH (UPDLOCK, HOLDLOCK)
+        WHERE OrderNumber = @OrderNumber;
+      `);
+    const order = result.recordset[0];
+    if (!order || Number(order.UserId) !== Number(userId) ||
+        order.PaymentMethod !== "paypal" || order.PaymentStatus !== "pending") {
+      await transaction.rollback();
+      transactionOpen = false;
+      return false;
+    }
+
+    await new sql.Request(transaction)
+      .input("OrderId", sql.BigInt, order.OrderId)
+      .query(`
+        UPDATE p
+        SET StockQuantity = p.StockQuantity + items.Quantity,
+            UpdatedAt = SYSUTCDATETIME()
+        FROM dbo.Products AS p
+        INNER JOIN (
+          SELECT ProductId, SUM(Quantity) AS Quantity
+          FROM dbo.OrderItems
+          WHERE OrderId = @OrderId AND ProductId IS NOT NULL
+          GROUP BY ProductId
+        ) AS items ON items.ProductId = p.ProductId;
+      `);
+    await new sql.Request(transaction)
+      .input("OrderId", sql.BigInt, order.OrderId)
+      .query(`
+        UPDATE dbo.Orders
+        SET OrderStatus = N'cancelled', PaymentStatus = N'failed',
+            UpdatedAt = SYSUTCDATETIME()
+        WHERE OrderId = @OrderId;
+      `);
+    await transaction.commit();
+    transactionOpen = false;
+    return true;
   } catch (error) {
     if (transactionOpen) await transaction.rollback().catch(() => {});
     throw error;
@@ -409,7 +474,7 @@ app.get("/san-pham/:slug", async (req, res, next) => {
         /<!-- PRODUCT_SEO_HEAD_START -->[\s\S]*?<!-- PRODUCT_SEO_HEAD_END -->/,
         renderProductSeoHead(product, publicSiteUrl)
       )
-      .replace("<!-- PRODUCT_SEO_CONTENT -->", renderProductContent(product));
+      .replace("<!-- PRODUCT_SEO_CONTENT -->", renderProductContent(product, publicSiteUrl));
     res.type("html").send(page);
   } catch (error) { next(error); }
 });
@@ -824,6 +889,88 @@ app.get("/api/payment/vnpay/ipn", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+app.get("/api/payment/paypal/return", async (req, res, next) => {
+  const orderNumber = String(req.query.order || "");
+  const paypalOrderId = String(req.query.token || "");
+  const ordersUrl = `/don-hang?paypal=failed&order=${encodeURIComponent(orderNumber)}`;
+  if (!/^[A-Za-z0-9]{1,32}$/.test(orderNumber) || !paypalOrderId) {
+    return res.redirect(ordersUrl);
+  }
+
+  const transaction = new sql.Transaction(pool);
+  let transactionOpen = false;
+  try {
+    const result = await pool.request()
+      .input("OrderNumber", sql.NVarChar(32), orderNumber)
+      .query(`
+        SELECT OrderId, OrderNumber, TotalAmount, PaymentMethod, PaymentStatus
+        FROM dbo.Orders
+        WHERE OrderNumber = @OrderNumber;
+      `);
+    const order = result.recordset[0];
+    if (!order || order.PaymentMethod !== "paypal" ||
+        !["pending", "paid"].includes(order.PaymentStatus)) {
+      return res.redirect(ordersUrl);
+    }
+
+    const amountUsd = convertVndToUsd(Number(order.TotalAmount), paypalConfig.vndPerUsd);
+    let paypalOrder = await getPayPalOrder(paypalConfig, paypalOrderId);
+    if (!hasExpectedPayPalOrder(paypalOrder, orderNumber, amountUsd)) {
+      return res.redirect(ordersUrl);
+    }
+    if (paypalOrder.status === "APPROVED") {
+      paypalOrder = await capturePayPalOrder(paypalConfig, paypalOrderId);
+    }
+    if (!hasCompletedPayPalCapture(paypalOrder, orderNumber, amountUsd)) {
+      return res.redirect(`/don-hang?paypal=pending&order=${encodeURIComponent(orderNumber)}`);
+    }
+
+    await transaction.begin(sql.ISOLATION_LEVEL.SERIALIZABLE);
+    transactionOpen = true;
+    const currentResult = await new sql.Request(transaction)
+      .input("OrderNumber", sql.NVarChar(32), orderNumber)
+      .query(`
+        SELECT OrderId, PaymentMethod, PaymentStatus
+        FROM dbo.Orders WITH (UPDLOCK, HOLDLOCK)
+        WHERE OrderNumber = @OrderNumber;
+      `);
+    const currentOrder = currentResult.recordset[0];
+    if (!currentOrder || currentOrder.PaymentMethod !== "paypal" ||
+        !["pending", "paid"].includes(currentOrder.PaymentStatus)) {
+      await transaction.rollback();
+      transactionOpen = false;
+      return res.redirect(ordersUrl);
+    }
+    if (currentOrder.PaymentStatus !== "paid") {
+      await new sql.Request(transaction)
+        .input("OrderId", sql.BigInt, currentOrder.OrderId)
+        .query(`
+          UPDATE dbo.Orders
+          SET PaymentStatus = N'paid', UpdatedAt = SYSUTCDATETIME()
+          WHERE OrderId = @OrderId AND PaymentStatus = N'pending';
+        `);
+    }
+    await transaction.commit();
+    transactionOpen = false;
+    res.redirect(`/don-hang?paypal=success&order=${encodeURIComponent(orderNumber)}`);
+  } catch (error) {
+    if (transactionOpen) await transaction.rollback().catch(() => {});
+    next(error);
+  }
+});
+
+app.get("/api/payment/paypal/cancel", async (req, res, next) => {
+  const orderNumber = String(req.query.order || "");
+  if (/^[A-Za-z0-9]{1,32}$/.test(orderNumber) && req.session.userId) {
+    try {
+      await cancelPendingPayPalOrder(orderNumber, req.session.userId);
+    } catch (error) {
+      return next(error);
+    }
+  }
+  res.redirect(`/don-hang?paypal=cancelled&order=${encodeURIComponent(orderNumber)}`);
+});
+
 app.post("/api/orders", requireAuth, async (req, res, next) => {
   const name = String(req.body.name || "").trim();
   const email = String(req.body.email || "").trim().toLowerCase();
@@ -834,9 +981,12 @@ app.post("/api/orders", requireAuth, async (req, res, next) => {
   const note = String(req.body.note || "").trim();
   if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !phone || !address || !city) return apiError(res, 400, "Vui lòng nhập đủ tên, email, số điện thoại và địa chỉ giao hàng.");
   if (name.length > 160 || email.length > 254 || phone.length > 30 || address.length > 500 || city.length > 120 || note.length > 1000) return apiError(res, 400, "Một hoặc nhiều trường vượt quá độ dài cho phép.");
-  if (!["cod", "online"].includes(paymentMethod)) return apiError(res, 400, "Phương thức thanh toán không hợp lệ.");
+  if (!["cod", "online", "paypal"].includes(paymentMethod)) return apiError(res, 400, "Phương thức thanh toán không hợp lệ.");
   if (paymentMethod === "online" && (!vnpayConfig.tmnCode || !vnpayConfig.hashSecret)) {
     return apiError(res, 503, "Chưa cấu hình VNPAY_TMN_CODE và VNPAY_HASH_SECRET cho môi trường Sandbox trong file .env.");
+  }
+  if (paymentMethod === "paypal" && (!paypalConfig.clientId || !paypalConfig.clientSecret)) {
+    return apiError(res, 503, "Chưa cấu hình PAYPAL_CLIENT_ID và PAYPAL_CLIENT_SECRET cho PayPal Sandbox trong file .env.");
   }
   const transaction = new sql.Transaction(pool);
   try {
@@ -862,15 +1012,29 @@ app.post("/api/orders", requireAuth, async (req, res, next) => {
       }
     }
     const subtotal = items.reduce((sum, item) => sum + Number(item.Price) * item.Quantity, 0);
-    const orderNumber = createOrderNumber(paymentMethod === "online");
-    const paymentUrl = paymentMethod === "online"
-      ? buildVnpayPaymentUrl({
+    const orderNumber = createOrderNumber(paymentMethod !== "cod");
+    let paymentUrl = null;
+    if (paymentMethod === "online") {
+      paymentUrl = buildVnpayPaymentUrl({
         ...vnpayConfig,
         orderReference: orderNumber,
         amount: subtotal,
         ipAddress: getVnpayIpAddress(req),
-      })
-      : null;
+      });
+    } else if (paymentMethod === "paypal") {
+      const returnUrl = new URL("/api/payment/paypal/return", publicSiteUrl);
+      returnUrl.searchParams.set("order", orderNumber);
+      const cancelUrl = new URL("/api/payment/paypal/cancel", publicSiteUrl);
+      cancelUrl.searchParams.set("order", orderNumber);
+      const paypalOrder = await createPayPalOrder({
+        ...paypalConfig,
+        orderReference: orderNumber,
+        amountUsd: convertVndToUsd(subtotal, paypalConfig.vndPerUsd),
+        returnUrl: returnUrl.toString(),
+        cancelUrl: cancelUrl.toString(),
+      });
+      paymentUrl = paypalOrder.approvalUrl;
+    }
     const orderInsert = await new sql.Request(transaction)
       .input("OrderNumber", sql.NVarChar(32), orderNumber)
       .input("UserId", sql.Int, req.session.userId)
@@ -884,7 +1048,7 @@ app.post("/api/orders", requireAuth, async (req, res, next) => {
       .input("Subtotal", sql.Decimal(18, 2), subtotal)
       .input("TotalAmount", sql.Decimal(18, 2), subtotal)
       .input("PaymentMethod", sql.NVarChar(24), paymentMethod)
-      .input("PaymentStatus", sql.NVarChar(24), paymentMethod === "online" ? "pending" : "unpaid")
+      .input("PaymentStatus", sql.NVarChar(24), ["online", "paypal"].includes(paymentMethod) ? "pending" : "unpaid")
       .input("CustomerNote", sql.NVarChar(1000), note ? note.slice(0, 1000) : null)
       .query(`
         INSERT INTO dbo.Orders

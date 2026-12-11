@@ -44,12 +44,3 @@ if (featuredGrid && accessoryGrid && promoCard && chips) {
       accessoryGrid.insertAdjacentHTML("afterbegin", `<p class="api-error">Không kết nối được API sản phẩm.</p>`);
     });
 }
-
-const newsletterForm = document.getElementById("newsletterForm");
-if (newsletterForm) {
-  newsletterForm.addEventListener("submit", event => {
-    event.preventDefault();
-    alert("Cảm ơn bạn đã đăng ký!");
-    newsletterForm.reset();
-  });
-}

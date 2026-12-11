@@ -299,10 +299,25 @@
             CONSTRAINT CK_Orders_Status CHECK
                 (OrderStatus IN (N'pending', N'confirmed', N'shipping', N'completed', N'cancelled')),
             CONSTRAINT CK_Orders_PaymentMethod CHECK
-                (PaymentMethod IN (N'cod', N'bank_transfer', N'online')),
+                (PaymentMethod IN (N'cod', N'bank_transfer', N'online', N'paypal')),
             CONSTRAINT CK_Orders_PaymentStatus CHECK
                 (PaymentStatus IN (N'unpaid', N'pending', N'paid', N'refunded', N'failed'))
         );
+    END;
+    GO
+
+    IF OBJECT_ID(N'dbo.CK_Orders_PaymentMethod', N'C') IS NOT NULL
+       AND NOT EXISTS (
+           SELECT 1
+           FROM sys.check_constraints
+           WHERE parent_object_id = OBJECT_ID(N'dbo.Orders')
+             AND name = N'CK_Orders_PaymentMethod'
+             AND definition LIKE N'%paypal%'
+       )
+    BEGIN
+        ALTER TABLE dbo.Orders DROP CONSTRAINT CK_Orders_PaymentMethod;
+        ALTER TABLE dbo.Orders ADD CONSTRAINT CK_Orders_PaymentMethod
+            CHECK (PaymentMethod IN (N'cod', N'bank_transfer', N'online', N'paypal'));
     END;
     GO
 

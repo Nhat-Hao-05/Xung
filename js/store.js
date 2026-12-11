@@ -196,11 +196,13 @@ if (detailRoot) {
       const oldPrice = product.oldPrice && product.oldPrice > product.price
         ? `<span class="price-old">${formatPrice(product.oldPrice)}</span>`
         : "";
+      const shareUrl = new URL("https://www.facebook.com/sharer/sharer.php");
+      shareUrl.searchParams.set("u", new URL(location.pathname, location.origin).href);
       detailRoot.innerHTML = `<div class="detail-image"><span class="tag ${product.hot ? "hot" : ""}">${safeText(product.tag)}</span><img src="${safeText(product.image)}" alt="${safeText(product.name)} - ${safeText(product.spec)}"></div>
         <div class="detail-copy"><span class="card-cat">${safeText(product.cat)}</span><h1>${safeText(product.name)}</h1><div class="rating"><b>★</b><span>${safeText(product.rating)}</span></div><p class="detail-description-copy">${safeText(product.description)}</p>
           <div class="detail-price">${oldPrice}<strong>${formatPrice(product.price)}</strong></div><p class="detail-spec">${safeText(product.detail)}</p>
           <p class="stock-note">Còn ${product.stockQuantity} sản phẩm</p>
-          <div class="detail-actions"><button class="btn btn-primary" data-add-product="${safeText(product.id)}" type="button">Thêm vào giỏ <img src="images/icons/shopping-bag.svg" alt=""></button><a class="btn btn-secondary" href="/gio-hang">Xem giỏ hàng</a></div>
+          <div class="detail-actions"><button class="btn btn-primary" data-add-product="${safeText(product.id)}" type="button">Thêm vào giỏ <img src="images/icons/shopping-bag.svg" alt=""></button><a class="btn btn-secondary" href="/gio-hang">Xem giỏ hàng</a><a class="btn btn-secondary" href="${safeText(shareUrl.href)}" target="_blank" rel="noopener noreferrer">Chia sẻ Facebook</a></div>
           <div class="detail-delivery"><img src="images/icons/truck.svg" alt=""><span>Giao hàng nhanh, miễn phí vận chuyển cho đơn hàng này.</span></div>
         </div>`;
     } catch (error) {
@@ -224,6 +226,7 @@ if (cartItemsRoot) {
     const paymentMethods = {
       cod: "Thanh toán khi nhận hàng",
       online: "VNPay Sandbox (thử nghiệm)",
+      paypal: "PayPal Sandbox (thử nghiệm bằng USD)",
     };
     const date = new Date(receipt.createdAt);
     document.getElementById("receiptNumber").textContent = receipt.number;
@@ -316,11 +319,18 @@ if (cartItemsRoot) {
   if (checkoutButton && checkoutDialog && checkoutForm) {
     const paymentMethod = checkoutForm.querySelector('[name="paymentMethod"]');
     const vnpaySandboxNotice = document.getElementById("vnpaySandboxNotice");
+    const paypalSandboxNotice = document.getElementById("paypalSandboxNotice");
     const checkoutSubmit = checkoutForm.querySelector('[type="submit"]');
     function updatePaymentMethodUi() {
       const useVnpay = paymentMethod.value === "online";
+      const usePaypal = paymentMethod.value === "paypal";
       vnpaySandboxNotice.hidden = !useVnpay;
-      checkoutSubmit.textContent = useVnpay ? "Thanh toán qua VNPay Sandbox" : "Đặt hàng";
+      paypalSandboxNotice.hidden = !usePaypal;
+      checkoutSubmit.textContent = useVnpay
+        ? "Thanh toán qua VNPay Sandbox"
+        : usePaypal
+          ? "Thanh toán qua PayPal Sandbox"
+          : "Đặt hàng";
     }
 
     paymentMethod.addEventListener("change", updatePaymentMethodUi);
@@ -355,6 +365,8 @@ if (cartItemsRoot) {
       submit.disabled = true;
       message.textContent = paymentMethod.value === "online"
         ? "Đang tạo đơn và chuyển đến VNPay Sandbox…"
+        : paymentMethod.value === "paypal"
+          ? "Đang tạo đơn và chuyển đến PayPal Sandbox…"
         : "Đang tạo đơn hàng…";
       try {
         const data = Object.fromEntries(new FormData(checkoutForm));

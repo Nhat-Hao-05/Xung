@@ -14,15 +14,21 @@ Tab `Đơn hàng` mở trang riêng cho khách hàng và chỉ hiển thị đơ
 
 ## SEO sản phẩm
 
-Đặt `PUBLIC_SITE_URL` thành origin công khai chuẩn của website (không có dấu `/` cuối), ví dụ `https://snap-outfield-embassy.ngrok-free.dev`. Trang cửa hàng dùng các URL `/san-pham`, `/laptop`, `/dien-thoai`, `/phu-kien` và `/khuyen-mai`; giỏ hàng, đơn hàng, tài khoản và quản trị dùng `/gio-hang`, `/don-hang`, `/tai-khoan` và `/quan-tri`. Các đường dẫn `.html` cũ được chuyển hướng sang URL gọn. Trang sản phẩm dùng `/san-pham/:slug`; đường dẫn cũ `chi-tiet.html?id=:slug` được chuyển hướng sang URL mới. Các trang danh mục và chi tiết được server render metadata/canonical; trang chi tiết còn có Open Graph và schema.org Product từ dữ liệu SQL. `GET /sitemap.xml` liệt kê trang chủ, danh mục và sản phẩm đang hoạt động; `GET /robots.txt` khai báo sitemap và loại trừ các trang tài khoản/quản trị.
+Đặt `PUBLIC_SITE_URL` thành origin công khai chuẩn của website (không có dấu `/` cuối), ví dụ `https://snap-outfield-embassy.ngrok-free.dev`. Trang cửa hàng dùng các URL `/san-pham`, `/laptop`, `/dien-thoai`, `/phu-kien` và `/khuyen-mai`; giỏ hàng, đơn hàng, tài khoản và quản trị dùng `/gio-hang`, `/don-hang`, `/tai-khoan` và `/quan-tri`. Các đường dẫn `.html` cũ được chuyển hướng sang URL gọn. Trang sản phẩm dùng `/san-pham/:slug`; đường dẫn cũ `chi-tiet.html?id=:slug` được chuyển hướng sang URL mới. Các trang danh mục và chi tiết được server render metadata/canonical; trang chi tiết còn có Open Graph và schema.org Product từ dữ liệu SQL, cùng liên kết chia sẻ Facebook dùng URL canonical. `GET /sitemap.xml` liệt kê trang chủ, danh mục và sản phẩm đang hoạt động; `GET /robots.txt` khai báo sitemap và loại trừ các trang tài khoản/quản trị.
 
 Mô tả sản phẩm và thông số được quản lý trong `dbo.Products`. Khi thay đổi hostname công khai, cập nhật `PUBLIC_SITE_URL` trong `.env` để canonical, Open Graph và sitemap trỏ đúng domain; khởi động lại API sau khi sửa.
+
+Form đăng ký nhận tin trên trang chủ gửi email tới audience Mailchimp được cấu hình trong `index.html`. Dùng địa chỉ email thử nghiệm có sự đồng ý để kiểm tra form và xác nhận đăng ký trong Mailchimp.
 
 Mặc định server kết nối instance SQL Server `MSI`, database `XUNGStore`, bằng Windows Authentication của tài khoản Windows đang chạy `npm start`. Có thể chỉnh các biến `SQL_SERVER`, `SQL_DATABASE`, `SQL_DRIVER`, `PORT` và `SESSION_SECRET` trong `.env`. Không đặt mật khẩu SQL trong JavaScript phía trình duyệt.
 
 Thanh toán trực tuyến hiện dùng **VNPay Sandbox** cố định, không kết nối cổng production. Đăng ký tài khoản test tại [trang đăng ký dành cho developer của VNPay](https://pay.vnpaytest.vn/dev-registration), sau đó điền `VNPAY_TMN_CODE` và `VNPAY_HASH_SECRET` do VNPay cấp vào `.env` cục bộ. `VNPAY_RETURN_URL` mặc định là `http://localhost:3000/api/payment/vnpay/return`; nếu mở luồng trên thiết bị khác, URL này phải trỏ tới địa chỉ máy chủ mà thiết bị đó truy cập được. Sandbox dùng giao dịch thử, không trừ tiền thật.
 
 Khi đặt đơn với VNPay, server tạo đơn ở trạng thái chờ thanh toán rồi chuyển trình duyệt tới sandbox để người dùng chọn phương thức thanh toán được merchant hỗ trợ. Không gửi `vnp_BankCode` để VNPay hiển thị các phương thức khả dụng. Chỉ phản hồi đã ký hợp lệ từ VNPay mới cập nhật đơn thành đã thanh toán. `GET /api/payment/vnpay/ipn` nhận thông báo server-to-server; để VNPay gọi được IPN, cần khai báo URL HTTPS công khai này trong cấu hình merchant. Không đánh dấu đơn đã thanh toán chỉ vì người dùng mở hoặc quét QR.
+
+Thanh toán quốc tế dùng **PayPal Sandbox**. Tạo REST app trong PayPal Developer Dashboard và đặt `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` cùng `PAYPAL_VND_TO_USD_RATE` trong `.env` cục bộ. Mặc định tỷ giá demo là `1 USD = 25.000 VND`; đây là tỷ giá cố định để kiểm thử, không phải tỷ giá thị trường. Không đổi tỷ giá khi còn đơn PayPal đang chờ thanh toán. Máy chủ tạo đơn PayPal bằng USD, chỉ cập nhật đơn thành đã thanh toán sau khi PayPal xác nhận capture `COMPLETED` và mã đơn/số tiền khớp. Không dùng credential Sandbox ở production.
+
+Với database XUNGStore đã tồn tại, chạy `database/paypal-payment-migration.sql` một lần trong SSMS để cho phép `PaymentMethod = 'paypal'`. Database mới tạo từ `database/xung.sql` đã có thay đổi này. Các URL quay lại PayPal được tạo từ `PUBLIC_SITE_URL`; khi kiểm thử trên thiết bị khác, URL công khai phải truy cập được và dùng HTTPS.
 
 `msnodesqlv8` cần ODBC Driver for SQL Server có trên máy. Nếu API báo lỗi driver/ODBC, cài Microsoft ODBC Driver 17 hoặc 18 for SQL Server rồi khởi động lại API.
 
@@ -49,7 +55,7 @@ Nếu npm cảnh báo đã chặn install script của `msnodesqlv8`, duyệt sc
 - `PUT /api/cart/items/:slug` với JSON `{ "quantity": 2 }`; đặt `0` để xóa dòng hàng
 - `DELETE /api/cart/items/:slug`
 - `DELETE /api/cart`
-- `POST /api/orders` với JSON có `name`, `email`, `phone`, `address`, `city`; có thể gửi thêm `ward`, `district`, `paymentMethod` (`cod` hoặc `online`) và `note`. Với `online`, server tạo đơn chờ thanh toán và trả `paymentUrl` để client chuyển sang VNPay Sandbox.
+- `POST /api/orders` với JSON có `name`, `email`, `phone`, `address`, `city`; có thể gửi thêm `ward`, `district`, `paymentMethod` (`cod`, `online` hoặc `paypal`) và `note`. Với `online` hoặc `paypal`, server tạo đơn chờ thanh toán và trả `paymentUrl` để client chuyển tới VNPay hoặc PayPal Sandbox.
 - `GET /api/orders` trả về danh sách đơn của tài khoản đang đăng nhập, gồm trạng thái, địa chỉ nhận, thanh toán và các sản phẩm trong đơn.
 - `POST /api/wishlist/:slug`
 - `DELETE /api/wishlist/:slug`
@@ -58,6 +64,11 @@ Nếu npm cảnh báo đã chặn install script của `msnodesqlv8`, duyệt sc
 
 - `GET /api/payment/vnpay/return` kiểm tra chữ ký kết quả VNPay và chuyển khách về trang đơn hàng.
 - `GET /api/payment/vnpay/ipn` xác minh và cập nhật trạng thái thanh toán từ server VNPay; endpoint này không yêu cầu đăng nhập vì VNPay gọi trực tiếp.
+
+### PayPal callbacks
+
+- `GET /api/payment/paypal/return` xác minh đơn và số tiền từ PayPal, capture giao dịch qua server rồi mới đánh dấu đơn đã thanh toán.
+- `GET /api/payment/paypal/cancel` hủy đơn PayPal đang chờ của tài khoản hiện tại và hoàn lại tồn kho đã giữ.
 
 ### Quản trị (cần đăng nhập bằng tài khoản có `Role = 'admin'`)
 

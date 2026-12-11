@@ -138,10 +138,14 @@
           <label class="auth-field"><span>Quận / huyện</span><input name="district" maxlength="120"></label>
         </div>
         <label class="auth-field"><span>Tỉnh / thành phố</span><input name="city" autocomplete="address-level1" required maxlength="120"></label>
-        <label class="auth-field"><span>Phương thức thanh toán</span><select name="paymentMethod"><option value="cod">Thanh toán khi nhận hàng</option><option value="online">VNPay Sandbox (thanh toán thử)</option></select></label>
+        <label class="auth-field"><span>Phương thức thanh toán</span><select name="paymentMethod"><option value="cod">Thanh toán khi nhận hàng</option><option value="online">VNPay Sandbox (thanh toán thử)</option><option value="paypal">PayPal Sandbox (thanh toán thử bằng USD)</option></select></label>
         <section class="vnpay-sandbox-notice" id="vnpaySandboxNotice" hidden>
           <strong>Chỉ dùng môi trường kiểm thử</strong>
           <p>Đơn hàng được tạo trước khi chuyển sang cổng VNPay Sandbox. Chọn phương thức thanh toán được hỗ trợ trên cổng thử nghiệm; giao dịch sandbox không dùng tiền thật.</p>
+        </section>
+        <section class="vnpay-sandbox-notice" id="paypalSandboxNotice" hidden>
+          <strong>Chỉ dùng môi trường kiểm thử</strong>
+          <p>PayPal Sandbox dùng tài khoản thử nghiệm và không trừ tiền thật. Tổng tiền VND được quy đổi sang USD theo tỷ giá demo cấu hình trên máy chủ.</p>
         </section>
         <label class="auth-field"><span>Ghi chú</span><textarea name="note" rows="2" maxlength="1000"></textarea></label>
         <p class="checkout-message" id="checkoutMessage" role="status" aria-live="polite"></p>
